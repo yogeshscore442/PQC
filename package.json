@@ -1,0 +1,14 @@
+{
+  "name": "quant-pqc-secure-comm",
+  "version": "13.0.0",
+  "private": true,
+  "description": "QUANT Post-Quantum Cryptography Secure Communication Frontend Build & Audit Pipeline",
+  "scripts": {
+    "build:prod": "node scripts/build_prod_assets.mjs",
+    "audit:npm": "npm audit --audit-level=moderate"
+  },
+  "devDependencies": {
+    "javascript-obfuscator": "^5.12.0",
+    "terser": "^5.51.4"
+  }
+}

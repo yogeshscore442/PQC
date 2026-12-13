@@ -1,0 +1,8 @@
+{
+  "repositories.min.js": "sha384-xaMaL9NqJcIkD7H649X6v9VUhKLTaceI8NqeYw+Ox9+OJ1Ydir8OnWVNbDQAGi5L",
+  "e2ee_client.min.js": "sha384-J/QzJ7GOsvhKoAF95g0MTtf222Oe4l3+A/FyWDqV127bnEa/MFUuIDxYfWDQgHt7",
+  "ui_components.min.js": "sha384-tp7/FeWthmoC1rJGwd2WDcR9YWVRl0qa+g4cxlVKFjfb0n78cA3zGU5xLXbA60qU",
+  "app.min.js": "sha384-Mbt4OGG7TmaasIf1RsTD50vC/8oUlrdkdxry15FRTaArqI+3RBWW23+6guctGxIb",
+  "quantum_flow.min.js": "sha384-aiWI3lkpQEipWHvJBIUhzfeX16wXSzQUrAErH6DRh48apiLYP8cDAvsJSfE1aiA2",
+  "anti_tamper.min.js": "sha384-gdDodVLxCBwpHKZ4IXK4rxL1vBH0T9nFaiqoPzUcM+S82BlvopwhHuPupDL1pvDx"
+}
