@@ -9,6 +9,9 @@
 ![NIST PQC](https://img.shields.io/badge/NIST_PQC-ML--KEM--1024_%7C_ML--DSA--87_%7C_SLH--DSA-0EA5E9?style=for-the-badge)
 ![Tests](https://img.shields.io/badge/Pytest_Suite-73_Passing-10B981?style=for-the-badge)
 ![TLS](https://img.shields.io/badge/Transport-HTTPS_TLS_1.3-10B981?style=for-the-badge)
+![Team](https://img.shields.io/badge/Team-Code_Sentinels-6366F1?style=for-the-badge)
+
+*Built as a collaborative team project by **Team Code Sentinels***
 
 </div>
 
@@ -24,6 +27,7 @@
 - [6. How to Use QUANT](#6-how-to-use-quant)
 - [7. Developer & Maintainer Guide](#7-developer--maintainer-guide)
 - [8. Additional Documentation](#8-additional-documentation)
+- [9. Project Team — Code Sentinels](#9-project-team--code-sentinels)
 
 ---
 
@@ -233,3 +237,16 @@ npm run audit:npm
 - **[`SECURITY.md`](SECURITY.md)** — Vulnerability reporting, threat model & cryptographic guarantees
 - **[`CHANGELOG.md`](CHANGELOG.md)** — Detailed feature & release history
 - **[`docs/reports/`](docs/reports/)** — Complete PQC technical guides & architecture PDFs
+
+---
+
+## 9. Project Team — Code Sentinels
+
+This is a team project developed by **Code Sentinels**:
+
+| Team Member | Project Team |
+| :--- | :--- |
+| **Naveen** | Code Sentinels |
+| **Sarvajith** | Code Sentinels |
+| **Praveen** | Code Sentinels |
+| **Yogesh M S** | Code Sentinels |
