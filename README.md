@@ -23,8 +23,7 @@
 - [5. Quick Setup & Installation](#5-quick-setup--installation)
 - [6. How to Use QUANT](#6-how-to-use-quant)
 - [7. Developer & Maintainer Guide](#7-developer--maintainer-guide)
-- [8. Project Structure](#8-project-structure)
-- [9. Additional Documentation](#9-additional-documentation)
+- [8. Additional Documentation](#8-additional-documentation)
 
 ---
 
@@ -228,58 +227,7 @@ npm run audit:npm
 
 ---
 
-## 8. Project Structure
-
-```text
-PQC/
-├── .github/workflows/
-│   └── security-ci.yml         # Automated Pytest, CodeQL, Bandit, Semgrep, pip-audit, Gitleaks & Trivy CI
-├── app/
-│   ├── __init__.py             # App factory, SQLite schema migration, CSP nonces, CSRF & origin guards
-│   ├── config.py               # Environment config & liboqs binary verification
-│   ├── models.py               # SQLAlchemy models (Users, Chats, Groups, Mail, Vault, Audit, Devices)
-│   ├── security.py             # Auth hashing, key vault custody, rate limits, IDS & chained audit log
-│   ├── state_store.py          # Replay protection bitmap, WS tickets & session storage
-│   ├── waf.py                  # Request WAF & magic-byte upload scanner
-│   ├── phishing_firewall.py    # Outbound email phishing & suspicious-link blocker
-│   ├── desktop.py              # PyWebView desktop shell & system tray integration
-│   ├── crypto/                 # ML-KEM, ML-DSA, SLH-DSA, X25519, P-384, Dual-AEAD, Ascon, TLS 1.3
-│   ├── auth/                   # Registration, login, TOTP MFA, session revocation & WS tickets
-│   ├── api/                    # Users, groups, chat history/info, panic wipe, reports & dashboard APIs
-│   ├── chat/                   # Socket.IO presence, 1:1 & multi-party group handshakes & messaging
-│   ├── mail/                   # Encrypted Quantum Mail routes, drafts, archive & trash
-│   ├── files/                  # Encrypted File Wallet upload, rename & download
-│   ├── keys/                   # Key rotation & X3DH pre-key bundle endpoints
-│   ├── audit/                  # Audit trail & security telemetry endpoints
-│   ├── templates/index.html    # Single-page responsive workspace shell
-│   └── static/
-│       ├── css/                # Dual-theme design system (obsidian.css, quantum_flow.css, style.css)
-│       ├── js/                 # Modular client app, WebCrypto/PQC E2EE engine & repository adapters
-│       └── dist/               # Production minified/obfuscated JS bundles & SRI manifest
-├── deploy/nginx.conf           # Production HTTPS TLS 1.3 reverse proxy config
-├── docs/reports/               # Architecture PDF reports & generator scripts
-├── scripts/
-│   ├── build_prod_assets.mjs   # Terser + Obfuscator + SRI manifest builder
-│   └── create_shortcuts.py     # Windows Desktop & Start Menu shortcut creator
-├── tests/                      # 73 unit, integration, crypto attack, phishing & group E2EE tests
-├── BUILD_EXE.bat               # Frontend build + PyInstaller QUANT.exe + Windows shortcut script
-├── INSTALL_DEPENDENCIES.bat    # Windows Python dependency installer
-├── START_SERVER.bat            # Windows HTTPS TLS 1.3 server launcher
-├── security_audit_test.py      # Live HTTPS penetration & header verification script
-├── quant.spec                  # PyInstaller Windows build specification
-├── requirements.txt            # Pinned production Python dependencies
-├── requirements-dev.txt        # Pinned testing & security audit dependencies
-├── package.json                # Node build & npm audit scripts
-├── Dockerfile                  # Hardened non-root production container
-├── docker-compose.prod.yml     # Nginx + QUANT App + Redis production stack
-├── DEPLOYMENT_GUIDE.md         # Server deployment & incident runbook
-├── SECURITY.md                 # Security policy & cryptographic guarantees
-└── CHANGELOG.md                # Version history
-```
-
----
-
-## 9. Additional Documentation
+## 8. Additional Documentation
 
 - **[`DEPLOYMENT_GUIDE.md`](DEPLOYMENT_GUIDE.md)** — Production TLS, reverse proxy, secret rotation & incident response runbook
 - **[`SECURITY.md`](SECURITY.md)** — Vulnerability reporting, threat model & cryptographic guarantees
