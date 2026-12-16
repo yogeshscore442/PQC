@@ -1347,6 +1347,7 @@ button,
 /* Pre-Send Phishing Shield Interception Banner */
 .phishing-shield-banner {
     display: none;
+    flex-shrink: 0;
     margin: 0 16px 6px;
     padding: 11px 14px;
     border-radius: 12px;

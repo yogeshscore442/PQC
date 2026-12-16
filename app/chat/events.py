@@ -1199,9 +1199,10 @@ def handle_send_message(data):
 
         # Pre-persist phishing firewall inspection on client-extracted URL metadata
         extracted_urls = (data or {}).get("extracted_urls")
+        has_lure_ctx = bool((data or {}).get("has_lure_context", False))
         if isinstance(extracted_urls, list) and extracted_urls:
             from app.phishing_firewall import inspect_urls
-            is_safe, finding, _ = inspect_urls(extracted_urls)
+            is_safe, finding, _ = inspect_urls(extracted_urls, has_lure_context=has_lure_ctx)
             if not is_safe and finding:
                 record_audit_event(
                     user_id=sender_id,

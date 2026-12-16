@@ -2426,7 +2426,8 @@ def inspect_outgoing_links():
     data = request.get_json(silent=True) or {}
     text = str(data.get("text", ""))
     urls = data.get("urls") if isinstance(data.get("urls"), list) else []
-    is_safe, finding, domains = inspect_text_and_urls(text, urls)
+    has_lure_context = bool(data.get("has_lure_context", False))
+    is_safe, finding, domains = inspect_text_and_urls(text, urls, has_lure_context=has_lure_context)
     if not is_safe and finding:
         record_audit_event(
             user_id=uid,
@@ -2446,7 +2447,7 @@ def inspect_outgoing_links():
             "url": finding["url"],
             "category": finding["category"],
             "reason": finding["reason"],
-            "error": f"Message Blocked by QUANT Phishing Shield: deceptive or malicious link ({finding['domain']}) detected.",
+            "error": f"Phishing link detected ({finding['domain']}) — message cannot be sent.",
         }), 403
 
     return jsonify({"safe": True, "verified_domains": domains}), 200

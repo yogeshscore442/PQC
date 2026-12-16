@@ -1880,15 +1880,249 @@ function updateRailMagneticPill() {
     pill.style.height = `${active.offsetHeight}px`;
 }
 
-function showChatPhishingShieldBanner(domain, reason) {
+let _chatPhishingTimer = null;
+
+function _normalizeObfuscatedUrlText(raw) {
+    return String(raw || '')
+        .replace(/[\u200b-\u200f\u202a-\u202e\ufeff]/g, '')
+        .replace(/\bhxxp(s?)(?:\[:\]|:)\/\//gi, (_, s) => `http${s || ''}://`);
+}
+
+function _extractAllCandidateUrls(rawText) {
+    const text = _normalizeObfuscatedUrlText(rawText);
+    if (!text) return [];
+    const rx = /(?:javascript|vbscript):[^\s"'<>()]+|data:text\/html[^\s"'<>()]*|https?:\/\/[^\s"'<>()]+|www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s"'<>()]*)?|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?:\/[^\s"'<>()]+)|(?:[a-zA-Z0-9-]+\.)+(?:com|net|org|io|co|edu|gov|dev|app|xyz|top|tk|ml|ga|cf|gq|click|zip|mov|icu|work|support|ru|cn|info|biz|online|site|shop|club|live|link|vip|buzz|cc|ws|su|pw|me|pro|in|uk|us|ai|tv|ly|gg|to|kim|loan|win|bid|stream|download|racing|party|review|trade|date|faith|science|webcam|men|accountant)(?:\/[^\s"'<>()]*)?/gi;
+    const rawMatches = text.match(rx) || [];
+    const cleaned = [];
+    const seen = new Set();
+    for (const m of rawMatches) {
+        const candidate = m.replace(/[.,;:!?)\]\}"]+$/, '');
+        const low = candidate.toLowerCase();
+        if (low.includes('@') && !/^(https?:|javascript:|vbscript:|data:)/i.test(low)) {
+            const idx = text.indexOf(candidate);
+            if (idx > 0 && text[idx - 1] === '@') continue;
+        }
+        if (low.endsWith('.local') && !/^https?:\/\//i.test(low)) continue;
+        if (!seen.has(low)) {
+            seen.add(low);
+            cleaned.push(candidate);
+        }
+    }
+    return cleaned;
+}
+
+function _hasPhishingLureContext(rawText) {
+    const t = String(rawText || '');
+    if (!t) return false;
+    return /(seed\s*phrase|recovery\s*phrase|12[-\s]?word|24[-\s]?word|private\s*key).{0,60}(send|reply|enter|verify|share|submit|confirm)/i.test(t)
+        || /(urgent|immediately|within\s+24\s*hours|account\s+suspended|unauthorized\s+login).{0,80}(password|pin|otp|ssn|bank\s*account|verify\s+your\s+(?:account|identity)|click)/i.test(t)
+        || /(?:verify|confirm|update|unlock|restore|reactivate|validate).{0,35}(?:account|identity|wallet|kyc|bank|card|password|otp|pin|email|session)/i.test(t)
+        || /(?:account|wallet|profile|card).{0,30}(?:suspended|locked|restricted|compromised|deactivated|blocked)/i.test(t)
+        || /(?:claim|redeem|collect).{0,30}(?:reward|prize|bonus|airdrop|gift|nitro|refund)/i.test(t);
+}
+
+function _levenshteinDist(a, b) {
+    if (a === b) return 0;
+    if (!a) return b.length;
+    if (!b) return a.length;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+        const curr = [i];
+        for (let j = 1; j <= b.length; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            curr.push(Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost));
+        }
+        prev = curr;
+    }
+    return prev[b.length];
+}
+
+function _normHomoglyph(tok) {
+    return String(tok || '').toLowerCase()
+        .replace(/rn/g, 'm').replace(/vv/g, 'w')
+        .replace(/0/g, 'o').replace(/1/g, 'l').replace(/3/g, 'e')
+        .replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't').replace(/@/g, 'a');
+}
+
+function _clientInspectPhishingPayload({ text = '', subject = '', body = '', recipient = '' } = {}) {
+    const combined = `${subject ? subject + '\n' : ''}${body || text || ''}`;
+    if (!combined.trim() && !String(recipient || '').trim()) return null;
+
+    if (/<\s*(?:script|iframe)\b|(?:javascript|vbscript)\s*:|data:text\/html/i.test(combined)) {
+        return {
+            detected_domain: 'malicious-script-uri',
+            reason: 'Executable script or HTML injection payload detected.',
+        };
+    }
+
+    const rcptStr = String(recipient || '').trim();
+    if (rcptStr.includes('@')) {
+        const dom = rcptStr.split('@').pop().toLowerCase();
+        if (dom.split('.').some(l => l.startsWith('xn--')) || /[^\x00-\x7F]/.test(dom)) {
+            return {
+                detected_domain: dom,
+                reason: `Deceptive Punycode / IDN homograph recipient domain '${dom}' blocked.`,
+            };
+        }
+    }
+
+    const urls = _extractAllCandidateUrls(combined);
+    const hasLure = _hasPhishingLureContext(combined);
+    if (!urls.length) {
+        if (subject || body) {
+            if (/(seed\s*phrase|recovery\s*phrase|12[-\s]?word|24[-\s]?word|private\s*key).{0,60}(send|reply|enter|verify|share|submit|confirm)/i.test(combined)) {
+                return {
+                    detected_domain: 'outbound-content-policy',
+                    reason: 'Sensitive recovery-phrase solicitation detected.',
+                };
+            }
+            if (/(urgent|immediately|within\s+24\s*hours|account\s+suspended|unauthorized\s+login).{0,80}(password|pin|otp|ssn|bank\s*account|verify\s+your\s+(?:account|identity)|click)/i.test(combined)) {
+                return {
+                    detected_domain: 'outbound-content-policy',
+                    reason: 'Coercive urgency paired with credential solicitation detected.',
+                };
+            }
+        }
+        return null;
+    }
+
+    const brands = [
+        'paypal', 'google', 'microsoft', 'apple', 'amazon', 'facebook', 'instagram',
+        'whatsapp', 'telegram', 'discord', 'netflix', 'github', 'dropbox', 'protonmail',
+        'binance', 'coinbase', 'metamask', 'trustwallet', 'phantom', 'ledger', 'trezor',
+        'chase', 'wellsfargo', 'bankofamerica', 'citibank', 'hsbc', 'hdfc', 'icici',
+        'axisbank', 'paytm', 'phonepe', 'stripe', 'ebay', 'walmart', 'fedex', 'cloudflare',
+        'linkedin', 'icloud', 'office365', 'outlook', 'yahoo', 'steam', 'roblox', 'adobe',
+        'openai', 'chatgpt', 'quant',
+    ];
+    const credKeywords = [
+        'login', 'signin', 'sign-in', 'verify', 'verification', 'password', 'passwd',
+        'wallet', 'seed', 'recover', 'recovery', 'suspend', 'suspended', 'security',
+        'auth', 'credential', 'banking', 'kyc', 'otp', 'update', 'confirm', 'unlock',
+        'billing', 'claim', 'airdrop', 'reward', 'prize', 'nitro', 'gift',
+    ];
+    const lureSlugTokens = new Set([
+        'verify', 'verification', 'login', 'signin', 'auth', 'kyc', 'otp',
+        'wallet', 'seed', 'recover', 'recovery', 'suspend', 'suspended',
+        'unlock', 'confirm', 'billing', 'password', 'passwd', 'update',
+        'claim', 'airdrop', 'reward', 'prize', 'nitro', 'webmail', 'secure',
+    ]);
+    const highRiskTlds = new Set(['xyz', 'top', 'tk', 'ml', 'ga', 'cf', 'gq', 'click', 'zip', 'mov', 'icu', 'work', 'support', 'buzz', 'loan', 'win', 'bid', 'vip', 'pw']);
+    const shorteners = new Set(['bit.ly', 'tinyurl.com', 't.co', 'cutt.ly', 'is.gd', 'rebrand.ly', 'rb.gy', 'ow.ly', 'shorturl.at', 'tiny.cc', 'v.gd']);
+    const tunnelSuffixes = ['ngrok.io', 'ngrok-free.app', 'ngrok.app', 'trycloudflare.com', 'serveo.net', 'localtunnel.me', 'loca.lt', '000webhostapp.com', 'duckdns.org', 'no-ip.com', 'ddns.net', 'bplaced.net', 'weebly.com', 'blogspot.com', 'firebaseapp.com', 'web.app', 'pages.dev', 'vercel.app', 'netlify.app', 'herokuapp.com', 'workers.dev'];
+    const maliciousDomains = ['malware-drop.test', 'phishing-login.test', 'evil-phish.com', 'steal-credentials.net', 'phishing-test.com', 'phishing.com'];
+
+    for (const rawUrl of urls) {
+        const target = rawUrl.trim();
+        const lowTarget = target.toLowerCase();
+        if (/^(?:javascript|vbscript):|^data:text\/html/i.test(lowTarget)) {
+            return { detected_domain: lowTarget.split(':')[0], reason: 'Malicious script URI scheme blocked.' };
+        }
+        const hasExplicitHttp = lowTarget.startsWith('http://');
+        let parsed;
+        try {
+            parsed = new URL(/^https?:\/\//i.test(target) ? target : `http://${target}`);
+        } catch (_) {
+            return { detected_domain: target.slice(0, 60), reason: 'Malformed or obfuscated URL rejected.' };
+        }
+        if (parsed.username || parsed.password || target.includes('@')) {
+            const authHost = parsed.hostname || target;
+            return { detected_domain: authHost, reason: "Deceptive '@' authority obfuscation hides the true destination." };
+        }
+        const host = (parsed.hostname || '').toLowerCase().replace(/^\.+|\.+$/g, '');
+        if (!host) continue;
+        const pathAndQuery = decodeURIComponent(`${parsed.pathname || ''}${parsed.search || ''}`.toLowerCase());
+        const labels = host.split('.').filter(Boolean);
+        const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+
+        if (labels.some(l => l.startsWith('xn--')) || /[^\x00-\x7F]/.test(host)) {
+            return { detected_domain: host, reason: `Punycode / IDN homograph domain '${host}' detected and blocked.` };
+        }
+        if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && !isLoopback) {
+            const isPrivate = host.startsWith('10.') || host.startsWith('192.168.') || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+            if (!isPrivate || credKeywords.some(k => pathAndQuery.includes(k))) {
+                return { detected_domain: host, reason: `Direct raw IP link '${host}' blocked as a phishing vector.` };
+            }
+        }
+        if (maliciousDomains.some(d => host === d || host.endsWith(`.${d}`))) {
+            return { detected_domain: host, reason: `Domain '${host}' matched QUANT threat intelligence blocklist.` };
+        }
+        const hostTokens = host.split(/[-.]/).filter(Boolean);
+        if (hostTokens.some(tok => ['phish', 'phishing', 'malware', 'keylogger', 'ransom', 'carding', 'stealer'].some(ex => tok.includes(ex)))) {
+            return { detected_domain: host, reason: `Explicit phishing/malicious domain pattern detected in '${host}'.` };
+        }
+        if (labels.length >= 2) {
+            const tld = labels[labels.length - 1];
+            const sld = labels[labels.length - 2];
+            const isGenuineRoot = brands.some(b => sld === b && labels.length <= 3);
+            for (const tok of new Set(hostTokens)) {
+                if (!tok || tok.length < 4) continue;
+                const rawAlpha = tok.replace(/[^a-z]/g, '');
+                const homoTok = _normHomoglyph(tok);
+                for (const brand of brands) {
+                    if (sld === brand && labels.length <= 3) continue;
+                    if (tok === brand && sld === brand) continue;
+                    const dn = _levenshteinDist(homoTok, brand);
+                    const dr = _levenshteinDist(rawAlpha, brand);
+                    if (
+                        homoTok === brand
+                        || (brand.length >= 5 && dn <= 1)
+                        || (brand.length >= 6 && dr <= 1)
+                        || (tok.includes(brand) && sld !== brand && credKeywords.some(k => `${host}${pathAndQuery}`.includes(k)))
+                    ) {
+                        return { detected_domain: host, reason: `Lookalike typosquatting targeting protected brand '${brand}'.` };
+                    }
+                }
+            }
+            if (!isGenuineRoot && !isLoopback) {
+                for (const brand of brands) {
+                    if (pathAndQuery.includes(brand) && credKeywords.some(k => `${host}${pathAndQuery}`.includes(k))) {
+                        return { detected_domain: host, reason: `Brand impersonation targeting '${brand}' on unverified host '${host}'.` };
+                    }
+                }
+            }
+            const slugParts = labels.slice(0, -1).join('.').split(/[-.]/).filter(Boolean);
+            const lureHits = new Set(slugParts.filter(p => lureSlugTokens.has(p)));
+            if (!isGenuineRoot && !isLoopback && (lureHits.size >= 2 || (lureHits.size === 1 && slugParts.length >= 2 && credKeywords.some(k => pathAndQuery.includes(k))))) {
+                return { detected_domain: host, reason: `Deceptive credential-harvesting domain '${host}' detected.` };
+            }
+            if (highRiskTlds.has(tld) && credKeywords.some(k => `${host}${pathAndQuery}`.includes(k))) {
+                return { detected_domain: host, reason: `High-risk '.${tld}' domain paired with credential-harvesting keywords.` };
+            }
+        }
+        if (shorteners.has(host)) {
+            return { detected_domain: host, reason: `Masked URL shortener '${host}' hides the destination and is blocked.` };
+        }
+        if (tunnelSuffixes.some(s => host === s || host.endsWith(`.${s}`)) && (hasLure || credKeywords.some(k => `${host}${pathAndQuery}`.includes(k)))) {
+            return { detected_domain: host, reason: `Temporary tunnel/free host '${host}' paired with credential lure detected.` };
+        }
+        if (/(?:^|[?&])(passwd|password|credential|seed|ssn|otp|pin|redirect=http)=/i.test(pathAndQuery)) {
+            return { detected_domain: host, reason: 'Suspicious credential-harvesting query parameters detected.' };
+        }
+        if (hasExplicitHttp && !isLoopback && ['login', 'signin', 'verify', 'password', 'passwd', 'kyc', 'otp', 'wallet', 'seed', 'banking', 'credential'].some(k => pathAndQuery.includes(k))) {
+            return { detected_domain: host, reason: `Unencrypted HTTP credential link '${host}' blocked.` };
+        }
+        if (hasLure && !isLoopback) {
+            return { detected_domain: host, reason: `Urgent credential or reward lure paired with external link '${host}' detected.` };
+        }
+    }
+    return null;
+}
+
+function showChatPhishingShieldBanner(domain, reason, opts = {}) {
     const banner = document.getElementById('phishing-shield-banner');
     const detailEl = document.getElementById('phishing-shield-detail');
-    if (!banner || !detailEl) return;
     const domainStr = domain ? ` (${domain})` : '';
     const extra = reason ? ` ${reason}` : '';
-    detailEl.textContent = `A deceptive or malicious link${domainStr} was detected. Delivery to the recipient was prevented to protect account security.${extra}`;
-    banner.classList.add('visible');
-    if (window.lucide) lucide.createIcons();
+    const fullText = `Phishing or malicious link${domainStr} detected. This message cannot be sent to the recipient.${extra}`;
+    if (detailEl) detailEl.textContent = fullText;
+    if (banner) {
+        banner.classList.add('visible');
+        if (window.lucide) lucide.createIcons();
+    }
+    if (opts.notifyToast !== false && typeof showBottomToast === 'function') {
+        showBottomToast('Message Blocked — Cannot Be Sent', fullText, 'danger', 5500);
+    }
 }
 
 function hideChatPhishingShieldBanner() {
@@ -4064,6 +4298,20 @@ function setupChatControls() {
             msgInput.style.height = 'auto';
             msgInput.style.height = `${Math.min(msgInput.scrollHeight, 140)}px`;
             if (sendBtn) sendBtn.classList.toggle('ready', msgInput.value.trim().length > 0);
+            if (_chatPhishingTimer) clearTimeout(_chatPhishingTimer);
+            const curVal = msgInput.value;
+            if (!curVal.trim()) {
+                hideChatPhishingShieldBanner();
+                return;
+            }
+            _chatPhishingTimer = setTimeout(() => {
+                const hit = _clientInspectPhishingPayload({ text: curVal });
+                if (hit) {
+                    showChatPhishingShieldBanner(hit.detected_domain, hit.reason, { notifyToast: false });
+                } else {
+                    hideChatPhishingShieldBanner();
+                }
+            }, 300);
         };
         msgInput.addEventListener('input', updateComposerState);
         msgInput.addEventListener('keydown', (e) => {
@@ -4403,21 +4651,41 @@ async function dispatchChatText(text) {
     hideChatPhishingShieldBanner();
     window.__quantLastAttemptedDraft = text;
 
-    const extractedUrls = text.match(/https?:\/\/[^\s"'<>()]+|(?:[a-zA-Z0-9-]+\.)+(?:com|net|org|io|co|xyz|top|tk|ml|ga|cf|gq|click|zip|ru|cn)(?:\/[^\s"'<>()]*)?/gi) || [];
-    try {
-        const inspectRes = await fetch('/api/security/inspect-link', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ urls: extractedUrls, text: activeGroup ? text : '' }),
-        });
-        if (!inspectRes.ok) {
-            const inspectData = await inspectRes.json().catch(() => ({}));
-            if (inspectData.code === 'PHISHING_BLOCKED') {
-                showChatPhishingShieldBanner(inspectData.detected_domain, inspectData.reason || inspectData.error);
-                return false;
+    const extractedUrls = _extractAllCandidateUrls(text);
+    const hasLureContext = _hasPhishingLureContext(text);
+
+    // 1. Immediate client-side sender block before encryption or network transit
+    const localHit = _clientInspectPhishingPayload({ text });
+    if (localHit) {
+        showChatPhishingShieldBanner(localHit.detected_domain, localHit.reason, { notifyToast: true });
+        return false;
+    }
+
+    // 2. Authoritative server-side phishing firewall verification (blocks sender before relay)
+    if (extractedUrls.length > 0 || activeGroup) {
+        try {
+            const inspectRes = await fetch('/api/security/inspect-link', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    urls: extractedUrls,
+                    has_lure_context: hasLureContext,
+                    text: activeGroup ? text : '',
+                }),
+            });
+            if (!inspectRes.ok) {
+                const inspectData = await inspectRes.json().catch(() => ({}));
+                if (inspectData.code === 'PHISHING_BLOCKED' || inspectData.safe === false) {
+                    showChatPhishingShieldBanner(
+                        inspectData.detected_domain,
+                        inspectData.reason || inspectData.error,
+                        { notifyToast: true }
+                    );
+                    return false;
+                }
             }
-        }
-    } catch (_) { }
+        } catch (_) { }
+    }
 
     if (activeGroup) {
         socket.emit('send_group_message', {
@@ -4524,6 +4792,7 @@ async function dispatchChatText(text) {
                 is_e2ee: true,
                 replay: replay,
                 extracted_urls: extractedUrls,
+                has_lure_context: hasLureContext,
             }
             : {
                 sender_id: currentUser.id,
@@ -4541,6 +4810,7 @@ async function dispatchChatText(text) {
                 is_e2ee: true,
                 replay: replay,
                 extracted_urls: extractedUrls,
+                has_lure_context: hasLureContext,
             };
 
         if (tamper) {
@@ -4575,17 +4845,20 @@ async function dispatchChatText(text) {
 async function sendMessage() {
     const input = document.getElementById('message-input');
     const rawDraft = (input ? input.value : '');
-    let text = rawDraft.trim();
-    if (!text) return;
+    const cleanDraft = rawDraft.trim();
+    if (!cleanDraft) return;
+    let text = cleanDraft;
     if (activeReplyQuote) {
-        text = `> ${activeReplyQuote.sender}: ${activeReplyQuote.text}\n${text}`;
-        clearComposerReply();
+        text = `> ${activeReplyQuote.sender}: ${activeReplyQuote.text}\n${cleanDraft}`;
     }
     const ok = await dispatchChatText(text);
-    if (ok && input) {
-        input.value = '';
-        input.style.height = 'auto';
-        document.getElementById('send-btn')?.classList.remove('ready');
+    if (ok) {
+        if (activeReplyQuote) clearComposerReply();
+        if (input) {
+            input.value = '';
+            input.style.height = 'auto';
+            document.getElementById('send-btn')?.classList.remove('ready');
+        }
     }
 }
 
@@ -5271,7 +5544,7 @@ function _setMailOutboundGuardUI(state, detailObj = null) {
         pill.classList.add('blocked');
         pill.innerHTML = `<i data-lucide="shield-alert" style="width:13px;height:13px;"></i> <span>Phishing Blocked</span>`;
         if (detailEl) {
-            detailEl.textContent = `${detailObj.detected_domain ? `(${detailObj.detected_domain}) — ` : ''}${detailObj.reason || detailObj.error || 'Suspicious phishing content detected.'}`;
+            detailEl.textContent = `${detailObj.detected_domain ? `(${detailObj.detected_domain}) — ` : ''}${detailObj.reason || detailObj.error || 'Suspicious phishing content detected.'} This email cannot be sent.`;
         }
         if (banner) banner.classList.add('visible');
     } else {
@@ -5283,27 +5556,7 @@ function _setMailOutboundGuardUI(state, detailObj = null) {
 }
 
 function _clientQuickPhishingCheck(subject, body, recipient) {
-    const combined = `${subject || ''}\n${body || ''}`;
-    if (!combined.trim() && !(recipient || '').trim()) return null;
-    if (/<\s*(?:script|iframe)\b|javascript\s*:/i.test(combined)) {
-        return {
-            detected_domain: 'outbound-content-policy',
-            reason: 'Active HTML/JavaScript injection payload detected inside email.',
-        };
-    }
-    if (/(seed\s*phrase|recovery\s*phrase|12[-\s]?word|24[-\s]?word|private\s*key).{0,60}(send|reply|enter|verify|share|submit|confirm)/i.test(combined)) {
-        return {
-            detected_domain: 'outbound-content-policy',
-            reason: 'Sensitive secret/recovery-phrase solicitation detected in outgoing email.',
-        };
-    }
-    if (/(evil-phish\.com|malware-drop\.test|phishing-login\.test|steal-credentials\.net|xn--)/i.test(combined + '\n' + (recipient || ''))) {
-        return {
-            detected_domain: 'threat-intel-match',
-            reason: 'Malicious or homograph phishing domain detected before dispatch.',
-        };
-    }
-    return null;
+    return _clientInspectPhishingPayload({ subject, body, recipient });
 }
 
 async function runOutboundMailPhishingInspection(showProgress = false) {
@@ -5682,10 +5935,10 @@ function setupMailControls() {
             sendBtn.disabled = false;
             if (window.lucide) lucide.createIcons();
             showBottomToast(
-                'Send Blocked by Phishing Shield',
-                guardRes.reason || 'Suspicious or phishing content detected in outgoing email.',
+                'Email Blocked — Cannot Be Sent',
+                `${guardRes.detected_domain ? `(${guardRes.detected_domain}) — ` : ''}${guardRes.reason || 'Phishing link or suspicious content detected. This email cannot be sent.'}`,
                 'danger',
-                5000
+                5500
             );
             return;
         }
@@ -5740,6 +5993,12 @@ function setupMailControls() {
                 _mailSendingInProgress = false;
                 if (data.code === 'PHISHING_BLOCKED') {
                     _setMailOutboundGuardUI('blocked', data);
+                    showBottomToast(
+                        'Email Blocked — Cannot Be Sent',
+                        data.reason || data.error || 'Phishing link detected. This email cannot be sent.',
+                        'danger',
+                        5500
+                    );
                 } else {
                     showBottomToast('Mail Error', data.error || 'Failed to send email.', 'danger', 4000);
                 }

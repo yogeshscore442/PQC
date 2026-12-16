@@ -53,6 +53,31 @@ def test_phishing_firewall_core_heuristics():
     is_safe, finding, _ = inspect_text_and_urls("Reset password at http://185.220.101.4/auth")
     assert is_safe is False
 
+    # Newly hardened phishing vectors must also be blocked across Chat & Mail
+    for bad_text in (
+        "Verify immediately at https://verify-account-now.com",
+        "Update KYC at hdfc-kyc-update.in/verify",
+        "Check reward at https://bit.ly/3xK9mZ",
+        "Confirm login via https://my-bank.ngrok-free.app/login",
+        "Click https://abc.pages.dev/paypal-login",
+        "Run javascript:alert(document.cookie)",
+        "Login via http://company-portal-auth.com/login",
+        "Urgent: account suspended! Verify your password at https://fresh-domain-check.com",
+    ):
+        ok, blk, _ = inspect_text_and_urls(bad_text)
+        assert ok is False, f"Expected phishing block for: {bad_text}"
+        assert blk is not None
+
+    # Legitimate internal addresses and normal documentation URLs remain allowed
+    for safe_text in (
+        "Send mail to bob@pqc.local",
+        "See docs at https://github.com/open-quantum-safe and https://example.com",
+        "Local server http://127.0.0.1:5000/health",
+    ):
+        ok, blk, _ = inspect_text_and_urls(safe_text)
+        assert ok is True, f"Unexpected block for safe text: {safe_text}"
+        assert blk is None
+
 
 def test_http_inspect_link_and_messages_send_firewall(app_ctx):
     c_alice, alice_id = _register_and_login(app_ctx, "alice.qnt")
